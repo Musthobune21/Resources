@@ -81,6 +81,43 @@ unsigned GetTickCount()
 static struct vdeslirp *g_vdeslirp = NULL;
 static volatile int g_slirp_running = 0;
 static pthread_t g_slirp_thread;
+static const char *slirp_get_config(const char *env_name, const char *cfg_key, const char *defval)
+{
+    const char *v = getenv(env_name);
+    if (v && *v) return v;
+
+    /* 尝试从 ~/.config/sdlnp21kai/np21kai.cfg 读取 */
+    const char *home = getenv("HOME");
+    if (!home) return defval;
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/.config/sdlnp21kai/np21kai.cfg", home);
+    FILE *fp = fopen(path, "r");
+    if (!fp) return defval;
+
+    static char val[256]; /* 静态缓冲，足够放一行配置值 */
+    val[0] = '\0';
+    char line[512];
+    size_t keylen = strlen(cfg_key);
+    while (fgets(line, sizeof(line), fp)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (strncmp(p, cfg_key, keylen) == 0) {
+            char *eq = strchr(p, '=');
+            if (!eq) continue;
+            char *vstart = eq + 1;
+            while (*vstart == ' ' || *vstart == '\t') vstart++;
+            char *vend = vstart + strlen(vstart);
+            while (vend > vstart && (vend[-1] == '\n' || vend[-1] == '\r' || vend[-1] == ' ' || vend[-1] == '\t')) vend--;
+            *vend = '\0';
+            strncpy(val, vstart, sizeof(val) - 1);
+            val[sizeof(val) - 1] = '\0';
+            break;
+        }
+    }
+    fclose(fp);
+    return val[0] ? val : defval;
+}
 #endif
 #if defined(__APPLE__)
 #include <sys/kern_control.h>
@@ -522,24 +559,26 @@ static int np2net_openTAP(const char* tapname){
  /* ---------- 端口转发：让 Termux (宿主) 能连入 PC-98 (guest) ---------- */
  {
      struct in_addr host_addr, guest_addr;
-
-     const char *guest_env = getenv("NP2KAI_GUEST_IP");
-     const char *guest_ip  = (guest_env && *guest_env) ? guest_env : "10.0.2.15";
+ //环境变量优先，次而np2kai.cfg
+     //const char *guest_env = getenv("NP2KAI_GUEST_IP");
+     //const char *guest_ip  = (guest_env && *guest_env) ? guest_env : "10.0.2.15";
+     const char *guest_ip = slirp_get_config("NP2KAI_GUEST_IP", "NP2KAI_GUEST_IP", "10.0.2.15");
      if (inet_aton(guest_ip, &guest_addr) == 0) {
       fprintf(stderr, "[net] bad NP2KAI_GUEST_IP='%s', use 10.0.2.15\n", guest_ip);
       inet_aton("10.0.2.15", &guest_addr);
        guest_ip = "10.0.2.15";
     }
 
-        const char *host_env = getenv("NP2KAI_FWD_HOST");
-        if (host_env && strcmp(host_env, "any") == 0) {
-            host_addr.s_addr = htonl(INADDR_ANY);
-        } else {
-            host_addr.s_addr = htonl(INADDR_LOOPBACK);
-        }
+       const char *host_str_cfg = slirp_get_config("NP2KAI_FWD_HOST", "NP2KAI_FWD_HOST", "loopback");
+if (strcmp(host_str_cfg, "any") == 0) {
+    host_addr.s_addr = htonl(INADDR_ANY);
+} else {
+    host_addr.s_addr = htonl(INADDR_LOOPBACK);
+}
+
         const char *host_str = (host_addr.s_addr == htonl(INADDR_ANY)) ? "0.0.0.0" : "127.0.0.1";
 
-        const char *fwd_env = getenv("NP2KAI_FWD");
+        const char *fwd_env = slirp_get_config("NP2KAI_FWD", "NP2KAI_FWD", NULL);
         if (fwd_env && *fwd_env) {
             char buf[512];
             strncpy(buf, fwd_env, sizeof(buf) - 1);
