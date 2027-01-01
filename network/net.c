@@ -556,7 +556,30 @@ static int np2net_openTAP(const char* tapname){
         TRACEOUT(("LGY-98: vdeslirp_open failed"));
         return 2;
     }
- /* ---------- 端口转发：让 Termux (宿主) 能连入 PC-98 (guest) ---------- */
+
+    g_slirp_running = 1;
+    np2net_hThreadE = 1;
+    if (pthread_create(&g_slirp_thread, NULL, np2net_ThreadFuncR, NULL) != 0) {
+        TRACEOUT(("LGY-98: thread_create(READ) err"));
+        g_slirp_running = 0;
+        np2net_hThreadE = 0;
+        vdeslirp_close(g_vdeslirp);
+        g_vdeslirp = NULL;
+        return 3;
+    }
+    if (pthread_create(&np2net_hThreadW, NULL, np2net_ThreadFuncW, NULL) != 0) {
+        TRACEOUT(("LGY-98: thread_create(WRITE) err"));
+        g_slirp_running = 0;
+        pthread_join(g_slirp_thread, NULL);
+        np2net_hThreadE = 0;
+        vdeslirp_close(g_vdeslirp);
+        g_vdeslirp = NULL;
+        return 3;
+    }
+    sleep(200000); // 200ms
+    TRACEOUT(("LGY-98: vdeslirp is opened"));
+    
+     /* ---------- 端口转发：让 Termux (宿主) 能连入 PC-98 (guest) ---------- */
  {
      struct in_addr host_addr, guest_addr;
  //环境变量优先，次而np2kai.cfg
@@ -592,6 +615,7 @@ if (strcmp(host_str_cfg, "any") == 0) {
                     if (vdeslirp_add_fwd(g_vdeslirp, is_udp, host_addr, hp, guest_addr, gp) < 0) {
                         fprintf(stderr, "[net] add_fwd %s %d->%d failed: %s\n",
                                 is_udp ? "UDP" : "TCP", hp, gp, strerror(errno));
+                                vdeslirp_remove_fwd(g_vdeslirp, is_udp, host_addr, hp);
                     } else {
                         fprintf(stderr, "[net] fwd %s %s:%d -> %s:%d\n",
                                 is_udp ? "UDP" : "TCP", host_str, hp, guest_ip, gp);
@@ -606,10 +630,12 @@ if (strcmp(host_str_cfg, "any") == 0) {
                 { 2222, 22, 0, "ssh"    },
                 { 8080, 80, 0, "http"   },
             };
+            
             for (size_t i = 0; i < sizeof(defaults)/sizeof(defaults[0]); i++) {
                 if (vdeslirp_add_fwd(g_vdeslirp, defaults[i].udp, host_addr, defaults[i].hp, guest_addr, defaults[i].gp) < 0) {
                     fprintf(stderr, "[net] add_fwd %s %d->%d failed: %s\n",
                             defaults[i].name, defaults[i].hp, defaults[i].gp, strerror(errno));
+                            vdeslirp_remove_fwd(g_vdeslirp, defaults[i].udp, host_addr, defaults[i].hp);
                 } else {
                     fprintf(stderr, "[net] fwd %s %s:%d -> %s:%d\n",
                             defaults[i].name, host_str, defaults[i].hp, guest_ip, defaults[i].gp);
@@ -618,26 +644,7 @@ if (strcmp(host_str_cfg, "any") == 0) {
         }
   }
     /* ---------- fwd end ---------- */
-    g_slirp_running = 1;
-    np2net_hThreadE = 1;
-    if (pthread_create(&g_slirp_thread, NULL, np2net_ThreadFuncR, NULL) != 0) {
-        TRACEOUT(("LGY-98: thread_create(READ) err"));
-        g_slirp_running = 0;
-        np2net_hThreadE = 0;
-        vdeslirp_close(g_vdeslirp);
-        g_vdeslirp = NULL;
-        return 3;
-    }
-    if (pthread_create(&np2net_hThreadW, NULL, np2net_ThreadFuncW, NULL) != 0) {
-        TRACEOUT(("LGY-98: thread_create(WRITE) err"));
-        g_slirp_running = 0;
-        pthread_join(g_slirp_thread, NULL);
-        np2net_hThreadE = 0;
-        vdeslirp_close(g_vdeslirp);
-        g_vdeslirp = NULL;
-        return 3;
-    }
-    TRACEOUT(("LGY-98: vdeslirp is opened"));
+    
     return 0;
 #else
 #if defined(_WINDOWS)
