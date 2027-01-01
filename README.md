@@ -3,7 +3,7 @@ Jan <F10>1, 2027<br>
 
 ## Build
 
-- Termux
+- Termux/linux
 
 ``` bash
 $ cd NP2kai-UserMod
